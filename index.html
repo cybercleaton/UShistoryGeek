@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Unblocked Games</title>
+
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+
+    :root {
+      --bg1:#0f1224;
+      --bg2:#1a1c3a;
+      --card:rgba(255,255,255,0.08);
+      --text:#ffffff;
+      --focus: 3px solid rgba(255,255,255,0.18);
+    }
+
+    body.light {
+      --bg1:#e9ecf4;
+      --bg2:#ffffff;
+      --card:rgba(0,0,0,0.06);
+      --text:#000000;
+      --focus: 3px solid rgba(0,0,0,0.12);
+    }
+
+    body {
+      font-family: system-ui, sans-serif;
+      min-height:100vh;
+      background: radial-gradient(circle at top, var(--bg2), var(--bg1) 70%);
+      color:var(--text);
+      -webkit-font-smoothing:antialiased;
+    }
+
+    header {
+      padding:1.2rem;
+      text-align:center;
+      font-size:2rem;
+      font-weight:700;
+      backdrop-filter: blur(10px);
+      background: rgba(255,255,255,0.03);
+    }
+
+    .controls {
+      max-width:1200px;
+      margin:1rem auto;
+      display:flex;
+      gap:1rem;
+      padding:0 1rem;
+    }
+
+    .controls input {
+      flex:1;
+      padding:0.6rem 1rem;
+      border-radius:999px;
+      border:none;
+      outline:none;
+    }
+
+    .controls button {
+      padding:0.6rem 1rem;
+      border-radius:999px;
+      border:none;
+      cursor:pointer;
+    }
+
+    #game-list {
+      display:grid;
+      grid-template-columns: repeat(auto-fill, minmax(160px,1fr));
+      gap:1.2rem;
+      padding:2rem;
+      max-width:1200px;
+      margin:auto;
+    }
+
+    .game-card {
+      background:var(--card);
+      border-radius:14px;
+      overflow:hidden;
+      cursor:pointer;
+      backdrop-filter: blur(12px);
+      transition:0.25s;
+      display:flex;
+      flex-direction:column;
+      align-items:stretch;
+    }
+
+    .game-card:hover { transform:translateY(-5px) scale(1.02); }
+    .game-card:focus { transform:translateY(-5px) scale(1.02); outline: none; box-shadow: none; }
+    .game-card:focus-visible { outline: var(--focus); border-radius: 12px; }
+
+    .game-card img { width:100%; height:110px; object-fit:cover; display:block; }
+    .game-card .title { padding:0.7rem; text-align:center; }
+
+    #game-play { display:none; padding:1.5rem; max-width:1400px; margin:auto; }
+    #game-play iframe { width:100%; height:80vh; border:none; border-radius:14px; }
+
+    #back-btn, #fullscreen-btn {
+      margin-bottom:1rem;
+      padding:0.6rem 1.2rem;
+      border:none;
+      border-radius:999px;
+      cursor:pointer;
+    }
+
+    .loading, .error { text-align:center; padding:1rem; }
+
+  </style>
+</head>
+<body>
+
+<header>Unblocked Games</header>
+
+<div class="controls" id="controls">
+  <input type="text" id="search" placeholder="Search games..." aria-label="Search games">
+  <button id="theme-btn" aria-pressed="false">🌙 / ☀️</button>
+  <button id="cloak-btn">🕶️ Cloak</button>
+</div>
+
+<div id="game-list" aria-live="polite"></div>
+
+<div id="game-play" aria-hidden="true">
+  <button id="back-btn">← Back</button>
+  <button id="fullscreen-btn">⛶ Fullscreen</button>
+  <div id="iframe-container" aria-live="polite"></div>
+</div>
+
+<script>
+// Constants
+const GAMES_JSON_URL = "https://raw.githubusercontent.com/swarmintelli/Unblocked-Games-CDN/main/games.json";
+const listEl = document.getElementById("game-list");
+const playEl = document.getElementById("game-play");
+const iframeContainer = document.getElementById("iframe-container");
+const searchInput = document.getElementById("search");
+const controlsEl = document.getElementById('controls');
+const backBtn = document.getElementById('back-btn');
+const fullscreenBtn = document.getElementById('fullscreen-btn');
+const themeBtn = document.getElementById('theme-btn');
+const cloakBtn = document.getElementById('cloak-btn');
+let allGames = [];
+let searchTimeout = null;
+
+// Utility: debounce
+function debounce(fn, wait = 200) {
+  let t;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), wait); };
+}
+
+// Sanitize and extract iframe src from provided HTML string, or fallback to a safe URL property
+function extractIframeSrc(htmlString, fallbackUrl = '') {
+  if (!htmlString && !fallbackUrl) return null;
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(htmlString || '', 'text/html');
+    const iframe = doc.querySelector('iframe');
+    const src = iframe ? iframe.getAttribute('src') : fallbackUrl;
+    if (!src) return null;
+    // Ensure URL is http(s)
+    const u = new URL(src, location.href);
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.href;
+  } catch (e) {
+    console.warn('Failed to parse iframe src', e);
+  }
+  return null;
+}
+
+// Create and attach a sandboxed iframe safely
+function attachIframe(src, title = 'Game frame') {
+  iframeContainer.innerHTML = '';
+  if (!src) {
+    iframeContainer.textContent = 'Unable to load game.';
+    return null;
+  }
+  const iframe = document.createElement('iframe');
+  iframe.src = src;
+  iframe.setAttribute('title', title);
+  iframe.setAttribute('loading', 'lazy');
+  // Limit capabilities - adjust as needed for games that require more permissions
+  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+  iframe.setAttribute('referrerpolicy', 'no-referrer');
+  iframe.style.width = '100%';
+  iframe.style.height = '80vh';
+  iframeContainer.appendChild(iframe);
+  return iframe;
+}
+
+// Play game: safe extraction and attachment
+function playGame(game) {
+  listEl.style.display = 'none';
+  controlsEl.style.display = 'none';
+  playEl.style.display = 'block';
+  playEl.setAttribute('aria-hidden', 'false');
+
+  const src = extractIframeSrc(game.iframe || '', game.game_url || '');
+  attachIframe(src, game.name || 'Game');
+}
+
+// Back button
+backBtn.addEventListener('click', () => {
+  playEl.style.display = "none";
+  listEl.style.display = "grid";
+  controlsEl.style.display = 'flex';
+  playEl.setAttribute('aria-hidden', 'true');
+  iframeContainer.innerHTML = "";
+});
+
+// Fullscreen
+fullscreenBtn.addEventListener('click', () => {
+  const iframe = iframeContainer.querySelector('iframe');
+  if (!iframe) return;
+  const request = iframe.requestFullscreen || iframe.webkitRequestFullscreen || iframe.mozRequestFullScreen || iframe.msRequestFullscreen;
+  if (request) request.call(iframe);
+});
+
+// Search (debounced)
+const onSearch = debounce(() => {
+  const q = (searchInput.value || '').toLowerCase().trim();
+  renderGames(allGames.filter(g => (g.name || '').toLowerCase().includes(q)));
+}, 180);
+searchInput.addEventListener('input', onSearch);
+
+// Toggle theme and persist
+function applyTheme(theme) {
+  if (theme === 'light') document.body.classList.add('light');
+  else document.body.classList.remove('light');
+}
+function toggleTheme() {
+  const isLight = document.body.classList.toggle('light');
+  themeBtn.setAttribute('aria-pressed', isLight ? 'true' : 'false');
+  localStorage.setItem('theme', isLight ? 'light' : 'dark');
+}
+themeBtn.addEventListener('click', toggleTheme);
+applyTheme(localStorage.getItem('theme'));
+
+// Cloak: open a new tab and set opener to null to avoid being targeted
+function openCloak() {
+  const w = window.open('about:blank', '_blank');
+  if (!w) return alert('Popup blocked. Allow popups to use cloak.');
+  try { w.opener = null; } catch (e) { /* ignore */ }
+  const doc = w.document;
+  doc.open();
+  // load the current page URL in a full-window iframe
+  const safeUrl = location.href;
+  doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>New Tab</title>
+    <style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%}</style>
+  </head><body>
+    <iframe src="${safeUrl}" allowfullscreen></iframe>
+  </body></html>`);
+  doc.close();
+}
+cloakBtn.addEventListener('click', openCloak);
+
+// Render games in an accessible way (no innerHTML from untrusted sources)
+function renderGames(games) {
+  listEl.innerHTML = '';
+  if (!games || games.length === 0) {
+    listEl.innerHTML = '<div class="loading">No games found.</div>';
+    return;
+  }
+  games.forEach(game => {
+    const card = document.createElement('div');
+    card.className = 'game-card';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', `Play ${game.name}`);
+
+    const img = document.createElement('img');
+    img.src = game.game_image_icon || '';
+    img.alt = game.name || 'Game icon';
+    card.appendChild(img);
+
+    const title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = game.name || 'Untitled';
+    card.appendChild(title);
+
+    card.addEventListener('click', () => playGame(game));
+    card.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); playGame(game); }
+    });
+
+    listEl.appendChild(card);
+  });
+}
+
+// Load games with error handling and loading state
+async function loadGames() {
+  listEl.innerHTML = '<div class="loading">Loading games…</div>';
+  try {
+    const res = await fetch(GAMES_JSON_URL, {cache: 'no-cache'});
+    if (!res.ok) throw new Error(res.statusText || ('HTTP ' + res.status));
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error('Unexpected data format');
+    allGames = data;
+    renderGames(allGames);
+  } catch (err) {
+    console.error(err);
+    listEl.innerHTML = `<div class="error">Failed to load games. ${err.message}</div>`;
+  }
+}
+
+// Kick off
+loadGames();
+
+</script>
+
+</body>
+</html>
